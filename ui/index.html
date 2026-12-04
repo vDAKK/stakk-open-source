@@ -654,6 +654,8 @@ let SC={accounts:{},cycle:{next:null,prev:null}};
 // CB = config click-broadcast ; chargé via /api/click-broadcast (plugin).
 // Défaut: activé + Ctrl seul.
 let CB={enabled:true,modifier:{ctrl:true,alt:false,shift:false}};
+// BD = statut + config du plugin optionnel better-dofus.
+let BD=null;
 // SUBS = abonnements Ankama par compte ; chargé via /api/account-subs (plugin
 // hot sub-tracker). Shape: { [accountId]: { subscriptions:{[gameId]:{end}}, raw, updatedAt } }
 // Map gameKey UI → gameId HAAPI, avec fallbacks (plusieurs IDs possibles par
@@ -3075,6 +3077,7 @@ async function refreshAll(){
   A=accs;C=cfg;I=ifs;
   try{SC=await api('GET','organizer/shortcuts')||SC}catch{/* plugin absent → shape par défaut */}
   try{const r=await api('GET','click-broadcast');if(r)CB={enabled:r.enabled!==false,modifier:r.modifier||CB.modifier}}catch{/* plugin absent */}
+  try{BD=await api('GET','better-dofus')}catch{BD=null}
   try{SUBS=await api('GET','account-subs')||{}}catch{SUBS={}}
   renderList();renderDet();renderNet();
 }
@@ -3231,6 +3234,7 @@ function renderDet(){
           <button class="sc-btn" onclick="toggleCBMod('shift')" style="${CB.modifier.shift?'color:var(--accent);border-color:var(--accent)':''}">Shift</button>
         </div>
       </div>
+      ${BD&&BD.supported?renderBDBlock(a):''}
     </div>
     <div class="det-acts">
       ${isAccRunningCurGame(a)
@@ -3367,6 +3371,107 @@ function toggleCBMod(k){
 }
 window.toggleCB=toggleCB;
 window.toggleCBMod=toggleCBMod;
+
+// ═══ BetterDofus — intégration optionnelle (plugin better-dofus.js) ════════
+function renderBDBlock(a){
+  const cfg=BD.config||{enabled:false,scope:'all',accounts:[],dir:'',autoUpdate:true};
+  const det=BD.detected||{found:false};
+  const dup=BD.duplicates||{};
+  const live=BD.liveStatus?.[a.accountId]||null;
+  const accIncluded=cfg.scope==='all'||(cfg.accounts||[]).includes(a.accountId);
+  const runningD3=(a.runningGames||[]).includes('dofus3');
+  const pillColor=!det.found?'var(--dim)':det.compatible?'var(--accent)':'var(--red)';
+  const pillText=!det.found?'Non installé':det.compatible?`v${det.version} · Compatible`:`v${det.version} · Incompatible`;
+  const dupLabels=[];
+  if(dup.resources)dupLabels.push('Ressources');
+  if(dup.treasure)dupLabels.push('Chasse');
+  return `<div class="sc-box">
+    <div class="sc-title" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <span>BetterDofus (Dofus 3)</span>
+      <span style="font-size:10px;text-transform:none;letter-spacing:0;color:${pillColor}">${pillText}</span>
+    </div>
+    <div class="sc-row">
+      <span class="sc-lab">Charger BetterDofus au lancement</span>
+      <button class="sc-btn" onclick="toggleBD()" style="${cfg.enabled?'color:var(--accent);border-color:var(--accent)':''}">${cfg.enabled?t('yes'):t('no')}</button>
+    </div>
+    ${cfg.enabled?`
+    <div class="sc-row">
+      <span class="sc-lab">Portée</span>
+      <button class="sc-btn" onclick="setBDScope('all')" style="${cfg.scope==='all'?'color:var(--accent);border-color:var(--accent)':''}">Tous les comptes</button>
+      <button class="sc-btn" onclick="setBDScope('account')" style="${cfg.scope==='account'?'color:var(--accent);border-color:var(--accent)':''}">Par compte</button>
+      ${cfg.scope==='account'?`<button class="sc-btn" onclick="toggleBDAccount(${a.accountId})" style="${accIncluded?'color:var(--accent);border-color:var(--accent)':''}">${accIncluded?'Inclus':'Exclu'}</button>`:''}
+    </div>
+    <div class="sc-row">
+      <span class="sc-lab" title="${(det.releaseDir||det.baseDir||'').replace(/"/g,'&quot;')}">${det.found?(det.releaseDir||det.baseDir):'Télécharger depuis vDAKK/better-dofus'}</span>
+      <button class="sc-btn" id="bdInstallBtn" onclick="installOrUpdateBD()">${det.found?'Vérifier MAJ':'Installer'}</button>
+      ${det.compatible&&runningD3&&accIncluded?`<button class="sc-btn" onclick="injectBDNow(${a.accountId})" style="color:var(--accent);border-color:var(--accent)">Injecter</button>`:''}
+    </div>
+    ${BD.autoLoaderRunning?`
+    <div class="sc-row">
+      <span class="sc-lab" style="color:var(--warn,#f59e0b)">AutoLoader Windows actif en fond</span>
+      <button class="sc-btn" onclick="disableBDAutoLoader()" style="color:var(--warn,#f59e0b);border-color:var(--warn,#f59e0b)">Laisser STAKK gérer</button>
+    </div>`:''}
+    ${dupLabels.length?`<div style="font-size:10px;color:var(--dim);margin-top:4px">Doublon évitable : overlays ${dupLabels.join(' + ')} déjà actifs dans BetterDofus.</div>`:''}
+    ${live?`<div style="font-size:10px;color:${live.status==='loaded'?'var(--accent)':live.status==='error'||live.status==='incompatible'?'var(--red)':'var(--dim)'};margin-top:4px">${live.message}</div>`:''}
+    `:''}
+  </div>`;
+}
+async function saveBD(patch){
+  try{
+    BD=await api('POST','better-dofus',patch);
+    renderDet();
+  }catch(e){toast('BetterDofus: '+(e.error||e.message||t('error')))}
+}
+function toggleBD(){
+  const cfg=BD?.config||{enabled:false};
+  saveBD({enabled:!cfg.enabled});
+}
+function setBDScope(scope){
+  const cfg=BD?.config||{};
+  let accounts=Array.isArray(cfg.accounts)?[...cfg.accounts]:[];
+  if(scope==='account'&&!accounts.length&&cur!=null)accounts=[cur];
+  saveBD({scope,accounts});
+}
+function toggleBDAccount(accountId){
+  const cfg=BD?.config||{};
+  const set=new Set(Array.isArray(cfg.accounts)?cfg.accounts:[]);
+  if(set.has(accountId))set.delete(accountId);else set.add(accountId);
+  saveBD({scope:'account',accounts:[...set]});
+}
+async function installOrUpdateBD(){
+  const b=$('bdInstallBtn');if(b){b.disabled=true;b.textContent='…'}
+  toast('BetterDofus : vérification / téléchargement…');
+  try{
+    const r=await api('POST','better-dofus/install',{});
+    if(r.status)BD=r.status;
+    toast(r.ok?'BetterDofus à jour':'BetterDofus : '+(r.error||'échec'));
+    renderDet();
+  }catch(e){toast('BetterDofus: '+(e.error||e.message||t('error')))}
+  if(b)b.disabled=false;
+}
+async function disableBDAutoLoader(){
+  try{
+    const r=await api('POST','better-dofus/disable-auto',{});
+    if(r.status)BD=r.status;
+    toast(r.ok?'AutoLoader désactivé — STAKK gère seul':'Erreur: '+(r.error||'échec'));
+    renderDet();
+  }catch(e){toast('BetterDofus: '+(e.error||e.message||t('error')))}
+}
+async function injectBDNow(accountId){
+  toast('Injection BetterDofus…');
+  try{
+    const r=await api('POST','better-dofus/inject',{accountId});
+    if(r.status)BD=r.status;
+    toast(r.ok?(r.already?'BetterDofus déjà chargé':'BetterDofus chargé'):'Échec: '+(r.error||'erreur'));
+    renderDet();
+  }catch(e){toast('BetterDofus: '+(e.error||e.message||t('error')))}
+}
+window.toggleBD=toggleBD;
+window.setBDScope=setBDScope;
+window.toggleBDAccount=toggleBDAccount;
+window.installOrUpdateBD=installOrUpdateBD;
+window.disableBDAutoLoader=disableBDAutoLoader;
+window.injectBDNow=injectBDNow;
 
 // ─── Overlay Dofus (sidecar Electron) ─────────────────────────────────
 // Panneau compact injecté à droite de la fiche compte (voir renderDet).
