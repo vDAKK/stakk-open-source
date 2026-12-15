@@ -653,7 +653,7 @@ let A=[],C={groups:[]},I=[],cur=null;
 let SC={accounts:{},cycle:{next:null,prev:null}};
 // CB = config click-broadcast ; chargé via /api/click-broadcast (plugin).
 // Défaut: activé + Ctrl seul.
-let CB={enabled:true,modifier:{ctrl:true,alt:false,shift:false}};
+let CB={enabled:true,mode:'modifier',triggerVk:5,modifier:{ctrl:true,alt:false,shift:false,vk:null}};
 // SUBS = abonnements Ankama par compte ; chargé via /api/account-subs (plugin
 // hot sub-tracker). Shape: { [accountId]: { subscriptions:{[gameId]:{end}}, raw, updatedAt } }
 // Map gameKey UI → gameId HAAPI, avec fallbacks (plusieurs IDs possibles par
@@ -3074,7 +3074,7 @@ async function refreshAll(){
   const [accs,cfg,ifs]=await Promise.all([api('GET','accounts'),api('GET','config'),api('GET','interfaces')]);
   A=accs;C=cfg;I=ifs;
   try{SC=await api('GET','organizer/shortcuts')||SC}catch{/* plugin absent → shape par défaut */}
-  try{const r=await api('GET','click-broadcast');if(r)CB={enabled:r.enabled!==false,modifier:r.modifier||CB.modifier}}catch{/* plugin absent */}
+  try{const r=await api('GET','click-broadcast');if(r)CB={enabled:r.enabled!==false,mode:r.mode||'modifier',triggerVk:r.triggerVk||5,modifier:r.modifier||CB.modifier}}catch{/* plugin absent */}
   try{SUBS=await api('GET','account-subs')||{}}catch{SUBS={}}
   renderList();renderDet();renderNet();
 }
@@ -3221,15 +3221,31 @@ function renderDet(){
       <div class="sc-box">
         <div class="sc-title">${t('clickBroadcast')}</div>
         <div class="sc-row">
-          <span class="sc-lab">${t('clickBroadcastDesc')}</span>
+          <span class="sc-lab">${CB.mode==='trigger'?'Activer (touche/bouton clique sur toutes les fenêtres)':t('clickBroadcastDesc')}</span>
           <button class="sc-btn" onclick="toggleCB()" style="${CB.enabled?'color:var(--accent);border-color:var(--accent)':''}">${CB.enabled?t('yes'):t('no')}</button>
         </div>
         <div class="sc-row">
-          <span class="sc-lab">${t('modifier')}</span>
-          <button class="sc-btn" onclick="toggleCBMod('ctrl')" style="${CB.modifier.ctrl?'color:var(--accent);border-color:var(--accent)':''}">Ctrl</button>
-          <button class="sc-btn" onclick="toggleCBMod('alt')" style="${CB.modifier.alt?'color:var(--accent);border-color:var(--accent)':''}">Alt</button>
-          <button class="sc-btn" onclick="toggleCBMod('shift')" style="${CB.modifier.shift?'color:var(--accent);border-color:var(--accent)':''}">Shift</button>
+          <span class="sc-lab">Mode</span>
+          <button class="sc-btn" onclick="setCBMode('trigger')" style="${CB.mode==='trigger'?'color:var(--accent);border-color:var(--accent)':''}">Touche directe</button>
+          <button class="sc-btn" onclick="setCBMode('modifier')" style="${CB.mode!=='trigger'?'color:var(--accent);border-color:var(--accent)':''}">Modif. + clic</button>
         </div>
+        ${CB.mode==='trigger'?`
+        <div class="sc-row">
+          <span class="sc-lab">Touche / Souris</span>
+          <button class="sc-btn" onclick="setCBTriggerVk(5)" style="${CB.triggerVk===5?'color:var(--accent);border-color:var(--accent)':''}">Mouse4</button>
+          <button class="sc-btn" onclick="setCBTriggerVk(6)" style="${CB.triggerVk===6?'color:var(--accent);border-color:var(--accent)':''}">Mouse5</button>
+          <button class="sc-btn" onclick="setCBTriggerVk(4)" style="${CB.triggerVk===4?'color:var(--accent);border-color:var(--accent)':''}">Molette</button>
+          <button class="sc-btn" onclick="captureCBKey('trigger',event)" style="${![4,5,6].includes(CB.triggerVk)?'color:var(--accent);border-color:var(--accent)':''}" title="Capturer n'importe quelle autre touche">${![4,5,6].includes(CB.triggerVk)?vkToLabel(CB.triggerVk):'Autre…'}</button>
+        </div>
+        `:`
+        <div class="sc-row">
+          <span class="sc-lab">${t('modifier')}</span>
+          <button class="sc-btn" onclick="toggleCBMod('ctrl')" style="${!CB.modifier?.vk&&CB.modifier.ctrl?'color:var(--accent);border-color:var(--accent)':''}">Ctrl</button>
+          <button class="sc-btn" onclick="toggleCBMod('alt')" style="${!CB.modifier?.vk&&CB.modifier.alt?'color:var(--accent);border-color:var(--accent)':''}">Alt</button>
+          <button class="sc-btn" onclick="toggleCBMod('shift')" style="${!CB.modifier?.vk&&CB.modifier.shift?'color:var(--accent);border-color:var(--accent)':''}">Shift</button>
+          <button class="sc-btn" onclick="captureCBKey('modifier',event)" style="${CB.modifier?.vk?'color:var(--accent);border-color:var(--accent)':''}" title="Capturer n'importe quelle touche ou bouton souris">${CB.modifier?.vk?vkToLabel(CB.modifier.vk):'Autre…'}</button>
+        </div>
+        `}
       </div>
     </div>
     <div class="det-acts">
@@ -3279,8 +3295,14 @@ function vkToLabel(vk){
   if(vk>=48&&vk<=57)return String.fromCharCode(vk);
   if(vk>=65&&vk<=90)return String.fromCharCode(vk);
   if(vk>=96&&vk<=105)return 'Num'+(vk-96);
-  const m={8:'Backspace',9:'Tab',13:'Enter',19:'Pause',20:'CapsLk',27:'Esc',32:'Space',33:'PgUp',34:'PgDn',35:'End',36:'Home',37:'←',38:'↑',39:'→',40:'↓',45:'Ins',46:'Del',186:';',187:'=',188:',',189:'-',190:'.',191:'/',192:'`',219:'[',220:'\\',221:']',222:"'"};
+  const m={4:'Molette',5:'Mouse4',6:'Mouse5',8:'Backspace',9:'Tab',13:'Enter',16:'Shift',17:'Ctrl',18:'Alt',19:'Pause',20:'CapsLk',27:'Esc',32:'Space',33:'PgUp',34:'PgDn',35:'End',36:'Home',37:'←',38:'↑',39:'→',40:'↓',45:'Ins',46:'Del',186:';',187:'=',188:',',189:'-',190:'.',191:'/',192:'`',219:'[',220:'\\',221:']',222:"'"};
   return m[vk]||('VK'+vk);
+}
+function mouseBtnToVk(btn){
+  if(btn===1)return 4; // VK_MBUTTON
+  if(btn===3)return 5; // VK_XBUTTON1 (Mouse4)
+  if(btn===4)return 6; // VK_XBUTTON2 (Mouse5)
+  return 0;
 }
 function comboLabel(c){
   if(!c||c.vk==null)return '—';
@@ -3301,17 +3323,14 @@ function captureShortcut(target,evt){
   const cleanup=()=>{
     _scCaptureActive=false;
     window.removeEventListener('keydown',handler,true);
+    window.removeEventListener('mousedown',mouseHandler,true);
+    window.removeEventListener('mouseup',blockMouseNav,true);
+    window.removeEventListener('auxclick',blockMouseNav,true);
     if(btn){btn.classList.remove('capturing');btn.textContent=prev}
   };
-  const handler=async(e)=>{
-    e.preventDefault();e.stopPropagation();
-    if(e.key==='Escape'){cleanup();return}
-    // Ignore les presses purs sur modifiers
-    if(['Shift','Control','Alt','Meta','OS'].includes(e.key))return;
-    cleanup();
-    const vk=e.keyCode;
+  const submitVk=async(vk,ctrl,alt,shift)=>{
     if(!vk)return;
-    const body={vk,ctrl:e.ctrlKey,alt:e.altKey,shift:e.shiftKey};
+    const body={vk,ctrl,alt,shift};
     if(target.cycle)body.cycle=target.cycle;
     else if(target.accountId!=null)body.accountId=target.accountId;
     try{
@@ -3325,7 +3344,28 @@ function captureShortcut(target,evt){
       if(/404/.test(m))toast(t('organizerPluginMissing'));
     }
   };
+  const blockMouseNav=(e)=>{
+    if(mouseBtnToVk(e.button)){e.preventDefault();e.stopPropagation()}
+  };
+  const mouseHandler=(e)=>{
+    const vk=mouseBtnToVk(e.button);
+    if(!vk)return;
+    e.preventDefault();e.stopPropagation();
+    cleanup();
+    submitVk(vk,e.ctrlKey,e.altKey,e.shiftKey);
+  };
+  const handler=async(e)=>{
+    e.preventDefault();e.stopPropagation();
+    if(e.key==='Escape'){cleanup();return}
+    // Ignore les presses purs sur modifiers
+    if(['Shift','Control','Alt','Meta','OS'].includes(e.key))return;
+    cleanup();
+    submitVk(e.keyCode,e.ctrlKey,e.altKey,e.shiftKey);
+  };
   window.addEventListener('keydown',handler,true);
+  window.addEventListener('mousedown',mouseHandler,true);
+  window.addEventListener('mouseup',blockMouseNav,true);
+  window.addEventListener('auxclick',blockMouseNav,true);
   // Timeout de sécurité : si l'utilisateur ne tape rien pendant 10s, cancel
   setTimeout(()=>{if(_scCaptureActive)cleanup()},10000);
 }
@@ -3349,7 +3389,7 @@ window.clearShortcut=clearShortcut;
 async function saveCB(next){
   try{
     const r=await api('POST','click-broadcast',next);
-    CB={enabled:r.enabled!==false,modifier:r.modifier||next.modifier};
+    CB={enabled:r.enabled!==false,mode:r.mode||next.mode||'modifier',triggerVk:r.triggerVk||next.triggerVk||5,modifier:r.modifier||next.modifier};
     renderDet();
   }catch(e){
     const m=e.error||e.message||t('error');
@@ -3357,16 +3397,64 @@ async function saveCB(next){
     if(/404/.test(m))toast(t('clickBroadcastPluginMissing'));
   }
 }
-function toggleCB(){saveCB({enabled:!CB.enabled,modifier:CB.modifier})}
+function toggleCB(){saveCB({enabled:!CB.enabled,mode:CB.mode,triggerVk:CB.triggerVk,modifier:CB.modifier})}
+function setCBMode(mode){saveCB({enabled:CB.enabled,mode,triggerVk:CB.triggerVk||5,modifier:CB.modifier})}
+function setCBTriggerVk(vk){saveCB({enabled:CB.enabled,mode:'trigger',triggerVk:vk,modifier:CB.modifier})}
 function toggleCBMod(k){
-  const mod={...CB.modifier,[k]:!CB.modifier[k]};
+  const mod={ctrl:!!CB.modifier?.ctrl,alt:!!CB.modifier?.alt,shift:!!CB.modifier?.shift,vk:null};
+  mod[k]=!mod[k];
   // Au moins un modificateur requis (sinon tout clic broadcasterait). On
   // re-coche Ctrl dans ce cas.
   if(!mod.ctrl&&!mod.alt&&!mod.shift)mod.ctrl=true;
-  saveCB({enabled:CB.enabled,modifier:mod});
+  saveCB({enabled:CB.enabled,mode:'modifier',triggerVk:CB.triggerVk,modifier:mod});
+}
+function captureCBKey(kind,evt){
+  if(_scCaptureActive)return;
+  _scCaptureActive=true;
+  const btn=evt?.currentTarget||document.activeElement;
+  const prev=btn?btn.textContent:'';
+  if(btn){btn.classList.add('capturing');btn.textContent=t('pressKey')}
+  const blockMouse=(e)=>{if(mouseBtnToVk(e.button)){e.preventDefault();e.stopPropagation()}};
+  const cleanup=()=>{
+    _scCaptureActive=false;
+    window.removeEventListener('keydown',onKey,true);
+    window.removeEventListener('mousedown',onMouse,true);
+    window.removeEventListener('mouseup',blockMouse,true);
+    window.removeEventListener('auxclick',blockMouse,true);
+    if(btn){btn.classList.remove('capturing');btn.textContent=prev}
+  };
+  const applyVk=(vk)=>{
+    if(!vk||vk<4)return;
+    cleanup();
+    if(kind==='trigger'){
+      saveCB({enabled:CB.enabled,mode:'trigger',triggerVk:vk,modifier:CB.modifier});
+    }else{
+      saveCB({enabled:CB.enabled,mode:'modifier',triggerVk:CB.triggerVk,modifier:{ctrl:false,alt:false,shift:false,vk}});
+    }
+    toast(t('shortcutSaved'));
+  };
+  const onKey=(e)=>{
+    e.preventDefault();e.stopPropagation();
+    if(e.key==='Escape'){cleanup();return}
+    applyVk(e.keyCode);
+  };
+  const onMouse=(e)=>{
+    const vk=mouseBtnToVk(e.button);
+    if(!vk)return;
+    e.preventDefault();e.stopPropagation();
+    applyVk(vk);
+  };
+  window.addEventListener('keydown',onKey,true);
+  window.addEventListener('mousedown',onMouse,true);
+  window.addEventListener('mouseup',blockMouse,true);
+  window.addEventListener('auxclick',blockMouse,true);
+  setTimeout(()=>{if(_scCaptureActive)cleanup()},10000);
 }
 window.toggleCB=toggleCB;
+window.setCBMode=setCBMode;
+window.setCBTriggerVk=setCBTriggerVk;
 window.toggleCBMod=toggleCBMod;
+window.captureCBKey=captureCBKey;
 
 // ─── Overlay Dofus (sidecar Electron) ─────────────────────────────────
 // Panneau compact injecté à droite de la fiche compte (voir renderDet).
